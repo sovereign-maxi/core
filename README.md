@@ -59,6 +59,7 @@ end
 | `Core.Monitor.System` | BEAM VM metrics collection — `collect_all/0`, `memory/0`, `scheduler_utilization/1` |
 | `Core.Monitor.Alert` | Alert rule evaluation and state machine — `evaluate/2`, `check_transition/4`, `preset/1` |
 | `Core.Monitor.Health` | Health check behaviour and aggregation — `check_all/1`, `aggregate/1` |
+| `Core.Monitor.Events` | Event structs for monitoring — `MetricsCollected`, `AlertTriggered`, `AlertResolved`, `HealthChanged` |
 
 ## Usage
 
