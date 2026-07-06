@@ -32,7 +32,7 @@ defmodule Core.MixProject do
   defp deps do
     [
       {:jason, "~> 1.4"},
-      {:decimal, "~> 2.1"},
+      {:decimal, "~> 3.0"},
       {:telemetry, "~> 1.2"},
 
       # Dev/Test
