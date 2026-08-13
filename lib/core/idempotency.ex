@@ -1,35 +1,13 @@
 defmodule Core.Idempotency do
   @moduledoc """
   Idempotency key generation for event deduplication.
-
-  Provides functions to generate unique idempotency keys for events
-  to prevent duplicate processing.
-
-  ## Key Patterns
-
-  Different event types use different key strategies:
-
-  - **Natural keys** (payment_hash, invoice_id) - Use the naturally unique identifier
-  - **Composite keys** (user + reference) - Combine user identifier with operation reference
-  - **Content-based keys** - Hash the content + time bucket for deduplication
-
-  ## Examples
-
-      # Natural key
-      key = Core.Idempotency.key("deposit", payment_hash: "abc123")
-      # => "deposit:abc123"
-
-      # Composite key
-      key = Core.Idempotency.key("reserve", pubkey_hash: "user1", reference: "bet_1")
-      # => "reserve:user1:bet_1"
-
-      # Content-based key
-      key = Core.Idempotency.content_key("chat", "user1", "hello world", ~U[2024-01-01 12:00:00Z])
-      # => "chat:user1:2cf24dba:26297400"
   """
 
   @doc """
   Generates an idempotency key from components.
+
+  Components are sorted by key name before joining, so the same logical
+  operation produces the same key regardless of keyword ordering.
 
   ## Examples
 
@@ -40,12 +18,13 @@ defmodule Core.Idempotency do
       "reserve:user1:bet_1"
 
       iex> Core.Idempotency.key("withdraw", pubkey_hash: "user1", idempotency_key: "req_123")
-      "withdraw:user1:req_123"
+      "withdraw:req_123:user1"
   """
   @spec key(String.t(), keyword()) :: String.t()
   def key(prefix, components) do
     parts =
       components
+      |> Enum.sort_by(fn {name, _value} -> name end)
       |> Keyword.values()
       |> Enum.map(&to_string/1)
 
@@ -104,17 +83,9 @@ defmodule Core.Idempotency do
   @doc """
   Extracts the idempotency key from an event struct.
 
-  Uses the event's module to determine the key strategy.
-  Falls back to timestamp-based key if no specific strategy.
-
-  Apps should override this with their own implementation
-  that knows about their event types.
-
-  ## Examples
-
-      iex> event = %MyApp.Events.DepositConfirmed{payment_hash: "abc123", timestamp: DateTime.utc_now()}
-      iex> Core.Idempotency.key_for(event, &MyApp.Idempotency.key_for/1)
-      "deposit:abc123"
+  Uses the event's module to determine the key strategy. Falls back to
+  timestamp-based key if no specific strategy. Apps override with their
+  own key function that knows about their event types.
   """
   @spec key_for(struct(), (struct() -> String.t() | nil) | nil) :: String.t()
   def key_for(event, custom_key_fn \\ nil)

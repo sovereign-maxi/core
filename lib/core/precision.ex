@@ -2,9 +2,6 @@ defmodule Core.Precision do
   @moduledoc """
   Decimal precision rules for the platform.
 
-  All amounts are in SATOSHIS (integer precision).
-  All prices are in USD with 2 decimal places.
-
   ## Units
 
   | Context | Unit | Precision | Example |
@@ -13,17 +10,6 @@ defmodule Core.Precision do
   | Prices | USD | 2 decimals | `104523.50` |
   | Exchange rates | Ratio | 8 decimals | `0.00001234` |
   | Fees (rate) | Percentage | 4 decimals | `0.0010` (0.1%) |
-
-  ## Examples
-
-      iex> Core.Precision.sats(5000)
-      Decimal.new(5000)
-
-      iex> Core.Precision.usd("104523.50")
-      Decimal.new("104523.50")
-
-      iex> Core.Precision.btc_to_sats(Decimal.new("0.001"))
-      Decimal.new(100000)
   """
 
   @sats_per_btc 100_000_000
@@ -31,10 +17,6 @@ defmodule Core.Precision do
   @price_precision 2
   @rate_precision 8
   @fee_precision 4
-
-  # ─────────────────────────────────────────────────────────────
-  # Amount Operations (satoshis)
-  # ─────────────────────────────────────────────────────────────
 
   @doc """
   Creates a satoshi amount. Must be non-negative integer.
@@ -101,10 +83,6 @@ defmodule Core.Precision do
     Decimal.div(sats, @sats_per_btc)
   end
 
-  # ─────────────────────────────────────────────────────────────
-  # Monero Operations (piconero)
-  # ─────────────────────────────────────────────────────────────
-
   @doc """
   Converts XMR to piconero (atomic units).
 
@@ -140,10 +118,6 @@ defmodule Core.Precision do
   @doc "Returns the number of piconero per XMR (1,000,000,000,000)."
   @spec piconero_per_xmr() :: pos_integer()
   def piconero_per_xmr, do: @piconero_per_xmr
-
-  # ─────────────────────────────────────────────────────────────
-  # Price Operations
-  # ─────────────────────────────────────────────────────────────
 
   @doc """
   Creates a USD price with standard precision (2 decimals).
@@ -214,10 +188,6 @@ defmodule Core.Precision do
     |> Decimal.round(@fee_precision)
   end
 
-  # ─────────────────────────────────────────────────────────────
-  # Fee Calculations
-  # ─────────────────────────────────────────────────────────────
-
   @doc """
   Calculates fee amount, rounding UP (platform favored).
 
@@ -251,126 +221,43 @@ defmodule Core.Precision do
     |> Decimal.round(0, :floor)
   end
 
-  # ─────────────────────────────────────────────────────────────
-  # Comparisons
-  # ─────────────────────────────────────────────────────────────
-
-  @doc """
-  Checks if amount is positive.
-
-  ## Examples
-
-      iex> Core.Precision.positive?(Decimal.new(100))
-      true
-
-      iex> Core.Precision.positive?(Decimal.new(0))
-      false
-
-      iex> Core.Precision.positive?(Decimal.new(-1))
-      false
-  """
+  @doc "Checks if amount is positive."
   @spec positive?(Decimal.t()) :: boolean()
   def positive?(%Decimal{} = d) do
     Decimal.compare(d, Decimal.new(0)) == :gt
   end
 
-  @doc """
-  Checks if amount is non-negative (>= 0).
-
-  ## Examples
-
-      iex> Core.Precision.non_negative?(Decimal.new(100))
-      true
-
-      iex> Core.Precision.non_negative?(Decimal.new(0))
-      true
-
-      iex> Core.Precision.non_negative?(Decimal.new(-1))
-      false
-  """
+  @doc "Checks if amount is non-negative (>= 0)."
   @spec non_negative?(Decimal.t()) :: boolean()
   def non_negative?(%Decimal{} = d) do
     Decimal.compare(d, Decimal.new(0)) in [:gt, :eq]
   end
 
-  @doc """
-  Checks if a >= b.
-
-  ## Examples
-
-      iex> Core.Precision.gte?(Decimal.new(100), Decimal.new(50))
-      true
-
-      iex> Core.Precision.gte?(Decimal.new(100), Decimal.new(100))
-      true
-
-      iex> Core.Precision.gte?(Decimal.new(50), Decimal.new(100))
-      false
-  """
+  @doc "Checks if a >= b."
   @spec gte?(Decimal.t(), Decimal.t()) :: boolean()
   def gte?(a, b) do
     Decimal.compare(a, b) in [:gt, :eq]
   end
 
-  @doc """
-  Checks if a <= b.
-
-  ## Examples
-
-      iex> Core.Precision.lte?(Decimal.new(50), Decimal.new(100))
-      true
-
-      iex> Core.Precision.lte?(Decimal.new(100), Decimal.new(100))
-      true
-
-      iex> Core.Precision.lte?(Decimal.new(100), Decimal.new(50))
-      false
-  """
+  @doc "Checks if a <= b."
   @spec lte?(Decimal.t(), Decimal.t()) :: boolean()
   def lte?(a, b) do
     Decimal.compare(a, b) in [:lt, :eq]
   end
 
-  @doc """
-  Returns the larger of two decimals.
-
-  ## Examples
-
-      iex> Core.Precision.decimal_max(Decimal.new(100), Decimal.new(50))
-      Decimal.new(100)
-  """
+  @doc "Returns the larger of two decimals."
   @spec decimal_max(Decimal.t(), Decimal.t()) :: Decimal.t()
   def decimal_max(a, b) do
     if Decimal.compare(a, b) == :gt, do: a, else: b
   end
 
-  @doc """
-  Returns the smaller of two decimals.
-
-  ## Examples
-
-      iex> Core.Precision.decimal_min(Decimal.new(100), Decimal.new(50))
-      Decimal.new(50)
-  """
+  @doc "Returns the smaller of two decimals."
   @spec decimal_min(Decimal.t(), Decimal.t()) :: Decimal.t()
   def decimal_min(a, b) do
     if Decimal.compare(a, b) == :lt, do: a, else: b
   end
 
-  @doc """
-  Clamps a value between min and max.
-
-  ## Examples
-
-      iex> Core.Precision.clamp(Decimal.new(150), Decimal.new(0), Decimal.new(100))
-      Decimal.new(100)
-
-      iex> Core.Precision.clamp(Decimal.new(-50), Decimal.new(0), Decimal.new(100))
-      Decimal.new(0)
-
-      iex> Core.Precision.clamp(Decimal.new(50), Decimal.new(0), Decimal.new(100))
-      Decimal.new(50)
-  """
+  @doc "Clamps a value between min and max."
   @spec clamp(Decimal.t(), Decimal.t(), Decimal.t()) :: Decimal.t()
   def clamp(value, min_val, max_val) do
     value
@@ -378,51 +265,19 @@ defmodule Core.Precision do
     |> decimal_min(max_val)
   end
 
-  # ─────────────────────────────────────────────────────────────
-  # Arithmetic Helpers
-  # ─────────────────────────────────────────────────────────────
-
-  @doc """
-  Adds two decimals.
-
-  ## Examples
-
-      iex> Core.Precision.add(Decimal.new(100), Decimal.new(50))
-      Decimal.new(150)
-  """
+  @doc "Adds two decimals."
   @spec add(Decimal.t(), Decimal.t()) :: Decimal.t()
   def add(a, b), do: Decimal.add(a, b)
 
-  @doc """
-  Subtracts b from a.
-
-  ## Examples
-
-      iex> Core.Precision.sub(Decimal.new(100), Decimal.new(50))
-      Decimal.new(50)
-  """
+  @doc "Subtracts b from a."
   @spec sub(Decimal.t(), Decimal.t()) :: Decimal.t()
   def sub(a, b), do: Decimal.sub(a, b)
 
-  @doc """
-  Multiplies two decimals.
-
-  ## Examples
-
-      iex> Core.Precision.mult(Decimal.new(100), Decimal.new(2))
-      Decimal.new(200)
-  """
+  @doc "Multiplies two decimals."
   @spec mult(Decimal.t(), Decimal.t()) :: Decimal.t()
   def mult(a, b), do: Decimal.mult(a, b)
 
-  @doc """
-  Divides a by b with specified precision.
-
-  ## Examples
-
-      iex> Core.Precision.div(Decimal.new(100), Decimal.new(3), 2)
-      Decimal.new("33.33")
-  """
+  @doc "Divides a by b with specified precision."
   @spec div(Decimal.t(), Decimal.t(), non_neg_integer()) :: Decimal.t()
   def div(a, b, precision \\ @rate_precision) do
     if Decimal.equal?(b, Decimal.new(0)) do
@@ -433,31 +288,13 @@ defmodule Core.Precision do
     |> Decimal.round(precision)
   end
 
-  @doc """
-  Returns the absolute value.
-
-  ## Examples
-
-      iex> Core.Precision.abs(Decimal.new(-100))
-      Decimal.new(100)
-  """
+  @doc "Returns the absolute value."
   @spec abs(Decimal.t()) :: Decimal.t()
   def abs(%Decimal{} = d), do: Decimal.abs(d)
 
-  @doc """
-  Negates a decimal.
-
-  ## Examples
-
-      iex> Core.Precision.negate(Decimal.new(100))
-      Decimal.new(-100)
-  """
+  @doc "Negates a decimal."
   @spec negate(Decimal.t()) :: Decimal.t()
   def negate(%Decimal{} = d), do: Decimal.negate(d)
-
-  # ─────────────────────────────────────────────────────────────
-  # Constants
-  # ─────────────────────────────────────────────────────────────
 
   @doc "Returns zero as a Decimal."
   @spec zero() :: Decimal.t()
@@ -466,10 +303,6 @@ defmodule Core.Precision do
   @doc "Returns the number of satoshis per BTC (100,000,000)."
   @spec sats_per_btc() :: pos_integer()
   def sats_per_btc, do: @sats_per_btc
-
-  # ─────────────────────────────────────────────────────────────
-  # Validation
-  # ─────────────────────────────────────────────────────────────
 
   defp validate_non_negative!(%Decimal{} = d) do
     if Decimal.compare(d, Decimal.new(0)) == :lt do

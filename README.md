@@ -4,6 +4,8 @@ Infrastructure package for stateless, event-driven Elixir applications.
 
 Decimal precision, JSONL event serialization, state snapshots, event replay, circuit breakers, idempotency, backup/restore, and BEAM monitoring. Products depend on Core for all cross-cutting infrastructure.
 
+Source: [github.com/sovereign-maxi/core](https://github.com/sovereign-maxi/core)
+
 ## Installation
 
 Add `core` to your dependencies in `mix.exs`:
@@ -267,4 +269,4 @@ end
 
 ## License
 
-MIT
+MIT. See [LICENSE](LICENSE).

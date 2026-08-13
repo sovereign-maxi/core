@@ -2,41 +2,18 @@ defmodule Core.StateSnapshot do
   @moduledoc """
   State snapshots for faster recovery.
 
-  Periodically saves application state to disk so that full event
-  replay isn't necessary on startup. Recovery loads the latest
-  snapshot and only replays events since that point.
-
   ## Format
 
   Snapshots are stored as binary Erlang terms with a checksum for
   integrity verification:
 
       snapshot_<sequence>.bin
-
-  ## Usage
-
-      # Create a snapshot
-      snapshot = Core.StateSnapshot.create(my_state, current_sequence)
-
-      # Save to disk
-      :ok = Core.StateSnapshot.save(snapshot, "/path/to/snapshots")
-
-      # Load latest on startup
-      {:ok, snapshot} = Core.StateSnapshot.load_latest("/path/to/snapshots")
-
-      # Verify integrity
-      true = Core.StateSnapshot.verify(snapshot)
-
-  ## Snapshot Interval
-
-  Recommended to snapshot every 10,000-50,000 events, depending on:
-  - State size
-  - Acceptable recovery time
-  - Storage constraints
   """
 
   @enforce_keys [:state, :sequence, :checksum, :timestamp]
   defstruct [:state, :sequence, :checksum, :timestamp, :metadata]
+
+  require Logger
 
   @type t :: %__MODULE__{
           state: any(),
@@ -57,12 +34,6 @@ defmodule Core.StateSnapshot do
   ## Options
 
   - `:metadata` - Optional metadata map to store with snapshot
-
-  ## Examples
-
-      iex> snapshot = Core.StateSnapshot.create(%{balance: 5000}, 1234)
-      iex> snapshot.sequence
-      1234
   """
   @spec create(any(), pos_integer(), keyword()) :: t()
   def create(state, sequence, opts \\ []) do
@@ -83,12 +54,6 @@ defmodule Core.StateSnapshot do
 
   Creates the directory if it doesn't exist. Snapshot files are named
   `snapshot_<sequence>.bin`.
-
-  ## Examples
-
-      iex> snapshot = Core.StateSnapshot.create(state, 1234)
-      iex> Core.StateSnapshot.save(snapshot, "/path/to/snapshots")
-      :ok
   """
   @spec save(t(), Path.t()) :: :ok | {:error, term()}
   def save(%__MODULE__{} = snapshot, dir) do
@@ -96,24 +61,29 @@ defmodule Core.StateSnapshot do
 
     filename = "snapshot_#{snapshot.sequence}.bin"
     path = Path.join(dir, filename)
+    tmp_path = path <> ".tmp"
 
     data = :erlang.term_to_binary(snapshot)
 
-    case File.write(path, data) do
-      :ok -> :ok
-      {:error, reason} -> {:error, reason}
+    # Write-then-rename: a crash mid-write must not leave a torn
+    # snapshot behind for load_latest/1 to find.
+    case File.write(tmp_path, data) do
+      :ok ->
+        case File.rename(tmp_path, path) do
+          :ok ->
+            :ok
+
+          {:error, reason} ->
+            File.rm(tmp_path)
+            {:error, {:rename_failed, reason}}
+        end
+
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 
-  @doc """
-  Loads a specific snapshot file.
-
-  ## Examples
-
-      iex> {:ok, snapshot} = Core.StateSnapshot.load("/path/to/snapshot_1234.bin")
-      iex> snapshot.sequence
-      1234
-  """
+  @doc "Loads a specific snapshot file."
   @spec load(Path.t()) :: {:ok, t()} | {:error, term()}
   def load(path) do
     with {:ok, data} <- File.read(path) do
@@ -135,15 +105,6 @@ defmodule Core.StateSnapshot do
 
   Snapshots are sorted by sequence number (extracted from filename)
   and the highest is returned.
-
-  ## Examples
-
-      iex> {:ok, snapshot} = Core.StateSnapshot.load_latest("/path/to/snapshots")
-      iex> snapshot.sequence
-      5000
-
-      iex> Core.StateSnapshot.load_latest("/empty/dir")
-      {:error, :no_snapshot}
   """
   @spec load_latest(Path.t()) :: {:ok, t()} | {:error, :no_snapshot | term()}
   def load_latest(dir) do
@@ -152,11 +113,8 @@ defmodule Core.StateSnapshot do
         files
         |> Enum.filter(&snapshot_file?/1)
         |> Enum.sort_by(&extract_sequence/1, :desc)
-        |> List.first()
-        |> case do
-          nil -> {:error, :no_snapshot}
-          file -> load(Path.join(dir, file))
-        end
+        |> Enum.map(&Path.join(dir, &1))
+        |> first_valid_snapshot()
 
       {:error, :enoent} ->
         {:error, :no_snapshot}
@@ -166,17 +124,23 @@ defmodule Core.StateSnapshot do
     end
   end
 
-  @doc """
-  Lists all snapshots in a directory, sorted by sequence (newest first).
+  defp first_valid_snapshot(paths) do
+    Enum.find_value(paths, {:error, :no_snapshot}, fn path ->
+      case load(path) do
+        {:ok, snapshot} ->
+          {:ok, snapshot}
 
-  ## Examples
+        {:error, reason} ->
+          # Corrupt snapshot — fall back to the next-oldest valid one
+          # rather than failing the boot.
+          Logger.warning("StateSnapshot: skipping corrupt snapshot #{path}: #{inspect(reason)}")
 
-      iex> Core.StateSnapshot.list("/path/to/snapshots")
-      [
-        %{sequence: 5000, path: "/path/to/snapshots/snapshot_5000.bin", timestamp: ~U[...]},
-        %{sequence: 4000, path: "/path/to/snapshots/snapshot_4000.bin", timestamp: ~U[...]}
-      ]
-  """
+          nil
+      end
+    end)
+  end
+
+  @doc "Lists all snapshots in a directory, sorted by sequence (newest first)."
   @spec list(Path.t()) :: [map()]
   def list(dir) do
     case File.ls(dir) do
@@ -200,29 +164,14 @@ defmodule Core.StateSnapshot do
     end
   end
 
-  @doc """
-  Verifies a snapshot's integrity using its checksum.
-
-  ## Examples
-
-      iex> snapshot = Core.StateSnapshot.create(state, 1234)
-      iex> Core.StateSnapshot.verify(snapshot)
-      true
-  """
+  @doc "Verifies a snapshot's integrity using its checksum."
   @spec verify(t()) :: boolean()
   def verify(%__MODULE__{state: state, checksum: checksum}) do
     serialized = :erlang.term_to_binary(state)
     compute_checksum(serialized) == checksum
   end
 
-  @doc """
-  Deletes a snapshot file.
-
-  ## Examples
-
-      iex> Core.StateSnapshot.delete("/path/to/snapshots/snapshot_1234.bin")
-      :ok
-  """
+  @doc "Deletes a snapshot file."
   @spec delete(Path.t()) :: :ok | {:error, term()}
   def delete(path) do
     File.rm(path)
@@ -235,11 +184,6 @@ defmodule Core.StateSnapshot do
 
   - `dir` - Directory containing snapshots
   - `keep_count` - Number of recent snapshots to keep
-
-  ## Examples
-
-      iex> Core.StateSnapshot.cleanup("/path/to/snapshots", 5)
-      {:ok, 3}  # Deleted 3 old snapshots
   """
   @spec cleanup(Path.t(), pos_integer()) :: {:ok, non_neg_integer()} | {:error, term()}
   def cleanup(dir, keep_count) when keep_count > 0 do
@@ -256,10 +200,6 @@ defmodule Core.StateSnapshot do
 
     {:ok, deleted_count}
   end
-
-  # ─────────────────────────────────────────────────────────────
-  # Private Functions
-  # ─────────────────────────────────────────────────────────────
 
   defp snapshot_file?(filename) do
     String.starts_with?(filename, "snapshot_") and String.ends_with?(filename, ".bin")

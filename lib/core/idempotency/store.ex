@@ -4,31 +4,14 @@ defmodule Core.Idempotency.Store do
 
   Uses ETS for fast, concurrent lookups with TTL-based expiration.
 
-  ## Usage
+  ## Semantics: at-most-once
 
-  Apps should start this as part of their supervision tree:
-
-      children = [
-        {Core.Idempotency.Store, name: :my_idempotency_store, ttl_ms: :timer.hours(24)}
-      ]
-
-  Then use it to check/mark operations:
-
-      case Core.Idempotency.Store.check_and_mark(:my_idempotency_store, key, result) do
-        :ok ->
-          # First time - process the event
-          do_process(event)
-
-        {:already_processed, previous_result} ->
-          # Duplicate - return cached result or ignore
-          previous_result
-      end
-
-  ## Options
-
-  - `:name` - Required. The name to register the store under.
-  - `:ttl_ms` - Time-to-live for keys in milliseconds. Default: 24 hours.
-  - `:cleanup_interval_ms` - How often to run cleanup. Default: 60 seconds.
+  `check_and_mark/3` marks the key BEFORE the caller processes the
+  operation. A crash between marking and completion loses the
+  operation — a retry hears `{:already_processed, ...}` for work that
+  never finished. That is the at-most-once choice: safe against
+  double-execution, lossy under crash. If you need at-least-once,
+  reconcile from the event log instead.
   """
 
   use GenServer
@@ -37,10 +20,6 @@ defmodule Core.Idempotency.Store do
   @default_cleanup_interval_ms 60_000
 
   defstruct [:table, :ttl_ms, :cleanup_interval_ms]
-
-  # ─────────────────────────────────────────────────────────────
-  # Client API
-  # ─────────────────────────────────────────────────────────────
 
   @doc """
   Starts the idempotency store.
@@ -64,14 +43,6 @@ defmodule Core.Idempotency.Store do
 
   - `:ok` - Key is new, now marked as processed
   - `{:already_processed, result}` - Key was already processed, returns stored result
-
-  ## Examples
-
-      iex> Core.Idempotency.Store.check_and_mark(:store, "deposit:abc123", :processed)
-      :ok
-
-      iex> Core.Idempotency.Store.check_and_mark(:store, "deposit:abc123", :processed)
-      {:already_processed, :processed}
   """
   @spec check_and_mark(GenServer.server(), String.t(), term()) ::
           :ok | {:already_processed, term()}
@@ -79,14 +50,7 @@ defmodule Core.Idempotency.Store do
     GenServer.call(store, {:check_and_mark, key, result})
   end
 
-  @doc """
-  Checks if a key has been processed without marking it.
-
-  ## Examples
-
-      iex> Core.Idempotency.Store.processed?(:store, "deposit:abc123")
-      true
-  """
+  @doc "Checks if a key has been processed without marking it."
   @spec processed?(GenServer.server(), String.t()) :: boolean()
   def processed?(store, key) do
     GenServer.call(store, {:processed?, key})
@@ -99,11 +63,6 @@ defmodule Core.Idempotency.Store do
 
   - `{:ok, result}` - Key was processed, returns stored result
   - `:not_found` - Key not found or expired
-
-  ## Examples
-
-      iex> Core.Idempotency.Store.get(:store, "deposit:abc123")
-      {:ok, :processed}
   """
   @spec get(GenServer.server(), String.t()) :: {:ok, term()} | :not_found
   def get(store, key) do
@@ -137,10 +96,6 @@ defmodule Core.Idempotency.Store do
   def clear(store) do
     GenServer.call(store, :clear)
   end
-
-  # ─────────────────────────────────────────────────────────────
-  # Server Callbacks
-  # ─────────────────────────────────────────────────────────────
 
   @impl true
   def init(opts) do

@@ -2,42 +2,11 @@ defmodule Core.StateRecovery do
   @moduledoc """
   Recovers state from snapshot + event replay.
 
-  Combines `Core.StateSnapshot` and `Core.Events.Replayer` to provide
-  efficient state recovery on application startup.
-
   ## Recovery Strategy
 
   1. Load the most recent snapshot (if any)
   2. Replay events from snapshot sequence onwards
   3. Return recovered state and current sequence
-
-  ## Usage
-
-      # Define a reducer for applying events to state
-      reducer = fn event, state ->
-        MyApp.Reducer.apply(event, state)
-      end
-
-      # Recover state on startup
-      {:ok, state, sequence} = Core.StateRecovery.recover(
-        "data/events.jsonl",
-        "data/snapshots",
-        reducer,
-        %MyApp.State{}
-      )
-
-      # Start processing from recovered state
-      MyApp.start(state, sequence)
-
-  ## Snapshot Schedule
-
-  After recovery, consider creating periodic snapshots:
-
-      if rem(current_sequence, 10_000) == 0 do
-        snapshot = Core.StateSnapshot.create(state, current_sequence)
-        Core.StateSnapshot.save(snapshot, snapshots_dir)
-        Core.StateSnapshot.cleanup(snapshots_dir, 5)  # Keep last 5
-      end
   """
 
   alias Core.{Events.Consistency, Events.Replayer, StateSnapshot}
@@ -61,15 +30,6 @@ defmodule Core.StateRecovery do
 
   - `{:ok, state, sequence}` - Recovered state and current sequence
   - `{:error, term()}` - Recovery failed
-
-  ## Examples
-
-      {:ok, state, seq} = Core.StateRecovery.recover(
-        "events.jsonl",
-        "snapshots/",
-        &MyApp.reduce/2,
-        %{}
-      )
   """
   @spec recover(Path.t(), Path.t(), (struct(), any() -> any()), any(), keyword()) ::
           {:ok, any(), non_neg_integer()} | {:error, term()}
@@ -109,14 +69,6 @@ defmodule Core.StateRecovery do
   Recovers state with full event replay (no snapshot).
 
   Use when snapshots are unavailable or corrupted.
-
-  ## Examples
-
-      {:ok, state, seq} = Core.StateRecovery.recover_full(
-        "events.jsonl",
-        &MyApp.reduce/2,
-        %{}
-      )
   """
   @spec recover_full(Path.t(), (struct(), any() -> any()), any(), keyword()) ::
           {:ok, any(), non_neg_integer()} | {:error, term()}
@@ -144,15 +96,6 @@ defmodule Core.StateRecovery do
   Recovers state using streaming replay for large event files.
 
   Processes events one at a time without loading all into memory.
-
-  ## Examples
-
-      {:ok, state, seq, count} = Core.StateRecovery.recover_streaming(
-        "events.jsonl",
-        "snapshots/",
-        &MyApp.reduce/2,
-        %{}
-      )
   """
   @spec recover_streaming(Path.t(), Path.t(), (struct(), any() -> any()), any(), keyword()) ::
           {:ok, any(), non_neg_integer(), non_neg_integer()} | {:error, term()}
@@ -186,12 +129,6 @@ defmodule Core.StateRecovery do
   - Event file exists and is readable
   - Snapshot (if present) is valid
   - Event types are known
-
-  ## Examples
-
-      :ok = Core.StateRecovery.verify_recoverable("events.jsonl", "snapshots/")
-
-      {:error, {:unknown_type, "OldEvent"}} = Core.StateRecovery.verify_recoverable(...)
   """
   @spec verify_recoverable(Path.t(), Path.t(), keyword()) :: :ok | {:error, term()}
   def verify_recoverable(events_path, snapshots_dir, opts \\ []) do
@@ -205,16 +142,6 @@ defmodule Core.StateRecovery do
   Gets recovery status information.
 
   Returns details about what would be recovered.
-
-  ## Examples
-
-      status = Core.StateRecovery.status("events.jsonl", "snapshots/")
-      # %{
-      #   event_count: 5000,
-      #   snapshot_sequence: 4000,
-      #   events_to_replay: 1000,
-      #   snapshots: [%{sequence: 4000, ...}, %{sequence: 3000, ...}]
-      # }
   """
   @spec status(Path.t(), Path.t()) :: map()
   def status(events_path, snapshots_dir) do
@@ -237,10 +164,6 @@ defmodule Core.StateRecovery do
       snapshots: snapshots
     }
   end
-
-  # ─────────────────────────────────────────────────────────────
-  # Private Functions
-  # ─────────────────────────────────────────────────────────────
 
   defp load_snapshot(snapshots_dir, verify) do
     case StateSnapshot.load_latest(snapshots_dir) do

@@ -6,28 +6,11 @@ defmodule Core.Events.SequencedWriter do
   for events written to a JSONL file. This enables event ordering and
   partial replay from specific sequence points.
 
-  ## Usage
-
-  Start as part of your supervision tree:
-
-      children = [
-        {Core.Events.SequencedWriter, path: "events.jsonl", name: :my_writer}
-      ]
-
-  Then write events:
-
-      {:ok, seq} = Core.Events.SequencedWriter.write(:my_writer, event)
-
   ## Sequence Numbers
 
   Each event is assigned a unique, monotonically increasing sequence number
   starting from 1. The sequence is recovered on startup by counting existing
   lines in the event file.
-
-  ## Options
-
-  - `:path` - Path to the JSONL file (required)
-  - `:name` - Name to register the GenServer under (required)
   """
 
   use GenServer
@@ -35,10 +18,6 @@ defmodule Core.Events.SequencedWriter do
   alias Core.Events.Serializer
 
   defstruct [:path, :next_seq, :file]
-
-  # ─────────────────────────────────────────────────────────────
-  # Client API
-  # ─────────────────────────────────────────────────────────────
 
   @doc """
   Starts the sequenced writer.
@@ -59,12 +38,6 @@ defmodule Core.Events.SequencedWriter do
   Writes an event with an assigned sequence number.
 
   Returns the sequence number assigned to the event.
-
-  ## Examples
-
-      iex> {:ok, seq} = Core.Events.SequencedWriter.write(:writer, event)
-      iex> is_integer(seq) and seq > 0
-      true
   """
   @spec write(GenServer.server(), struct()) :: {:ok, pos_integer()} | {:error, term()}
   def write(writer, event) do
@@ -76,27 +49,13 @@ defmodule Core.Events.SequencedWriter do
 
   All events are written in a single operation, or none are written
   if an error occurs.
-
-  ## Examples
-
-      iex> {:ok, seqs} = Core.Events.SequencedWriter.write_batch(:writer, [event1, event2])
-      iex> length(seqs) == 2
-      true
   """
   @spec write_batch(GenServer.server(), [struct()]) :: {:ok, [pos_integer()]} | {:error, term()}
   def write_batch(writer, events) when is_list(events) do
     GenServer.call(writer, {:write_batch, events})
   end
 
-  @doc """
-  Gets the current (next to be assigned) sequence number.
-
-  ## Examples
-
-      iex> seq = Core.Events.SequencedWriter.get_sequence(:writer)
-      iex> is_integer(seq)
-      true
-  """
+  @doc "Gets the current (next to be assigned) sequence number."
   @spec get_sequence(GenServer.server()) :: pos_integer()
   def get_sequence(writer) do
     GenServer.call(writer, :get_sequence)
@@ -119,10 +78,6 @@ defmodule Core.Events.SequencedWriter do
   def sync(writer) do
     GenServer.call(writer, :sync)
   end
-
-  # ─────────────────────────────────────────────────────────────
-  # Server Callbacks
-  # ─────────────────────────────────────────────────────────────
 
   @impl true
   def init(path) do
@@ -200,10 +155,6 @@ defmodule Core.Events.SequencedWriter do
     :ok
   end
 
-  # ─────────────────────────────────────────────────────────────
-  # Private Functions
-  # ─────────────────────────────────────────────────────────────
-
   defp count_lines(path) do
     case File.read(path) do
       {:ok, content} ->
@@ -215,9 +166,11 @@ defmodule Core.Events.SequencedWriter do
       {:error, :enoent} ->
         0
 
-      {:error, _reason} ->
-        # If we can't read the file for other reasons, start at 0
-        0
+      {:error, reason} ->
+        # Any other read failure on an existing file must be LOUD —
+        # restarting numbering at 1 would append duplicate sequence
+        # numbers to the log.
+        raise "SequencedWriter: cannot read #{path} to recover sequence: #{inspect(reason)}"
     end
   end
 

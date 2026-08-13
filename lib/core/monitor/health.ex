@@ -21,12 +21,6 @@ defmodule Core.Monitor.Health do
           end
         end
       end
-
-  ## Usage
-
-      checks = [MyApp.DatabaseHealth, MyApp.RedisHealth]
-      result = Core.Monitor.Health.check_all(checks)
-      # => %{status: :healthy, healthy: 2, degraded: 0, unhealthy: 0, ...}
   """
 
   @type health_status :: :healthy | :degraded | :unhealthy
@@ -57,9 +51,22 @@ defmodule Core.Monitor.Health do
   @doc """
   Aggregates a list of health results into a summary.
 
-  The overall status is the worst status among all checks.
+  The overall status is the worst status among all checks. An empty
+  check set aggregates to `:unhealthy` — a deploy with no checks wired
+  must not report green.
   """
   @spec aggregate([{atom(), health_result()}]) :: aggregate_result()
+  def aggregate([]) do
+    %{
+      status: :unhealthy,
+      healthy: 0,
+      degraded: 0,
+      unhealthy: 0,
+      checks: %{},
+      checked_at: DateTime.utc_now()
+    }
+  end
+
   def aggregate(results) do
     {healthy, degraded, unhealthy, checks} =
       Enum.reduce(results, {0, 0, 0, %{}}, fn {name, {status, metadata}}, {h, d, u, checks_map} ->
@@ -93,22 +100,43 @@ defmodule Core.Monitor.Health do
   Runs all health check modules and aggregates results.
 
   Catches any crashes in individual checks and reports them as `:unhealthy`.
+  A check returning a malformed result (unknown status, wrong shape) is
+  likewise coerced to `:unhealthy` — one misbehaving check must not take
+  down the whole report.
   """
   @spec check_all([module()]) :: aggregate_result()
   def check_all(modules) do
     results =
       Enum.map(modules, fn mod ->
+        name = safe_check_name(mod)
+
         try do
-          {mod.name(), mod.check()}
+          {name, normalize_result(mod.check())}
         rescue
-          e -> {mod.name(), {:unhealthy, %{error: Exception.message(e)}}}
+          e -> {name, {:unhealthy, %{error: Exception.message(e)}}}
         catch
-          kind, reason -> {mod.name(), {:unhealthy, %{error: {kind, reason}}}}
+          kind, reason -> {name, {:unhealthy, %{error: {kind, reason}}}}
         end
       end)
 
     aggregate(results)
   end
+
+  # name/0 can itself raise — fall back to the module as the key.
+  defp safe_check_name(mod) do
+    mod.name()
+  rescue
+    _ -> mod
+  catch
+    _, _ -> mod
+  end
+
+  defp normalize_result({status, metadata})
+       when status in [:healthy, :degraded, :unhealthy] and is_map(metadata),
+       do: {status, metadata}
+
+  defp normalize_result(other),
+    do: {:unhealthy, %{error: {:malformed_result, other}}}
 
   @doc """
   Compares two aggregate results to detect status changes.

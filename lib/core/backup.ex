@@ -2,36 +2,15 @@ defmodule Core.Backup do
   @moduledoc """
   Event log backup and restore operations.
 
-  Provides compressed backups of event logs with timestamped names
-  for disaster recovery and archival purposes.
-
   ## Backup Format
 
   Backups are gzip-compressed JSONL files named:
 
       events_<ISO8601_timestamp>.jsonl.gz
-
-  ## Usage
-
-      # Create a backup
-      {:ok, backup_path} = Core.Backup.backup_events("events.jsonl", "backups/")
-
-      # List available backups
-      backups = Core.Backup.list_backups("backups/")
-
-      # Restore from backup
-      :ok = Core.Backup.restore_events(backup_path, "events.jsonl")
-
-      # Cleanup old backups, keeping last 10
-      :ok = Core.Backup.cleanup_old_backups("backups/", 10)
-
-  ## Best Practices
-
-  - Schedule regular backups (daily, hourly, etc.)
-  - Keep backups on separate storage from primary data
-  - Test restores periodically
-  - Use `cleanup_old_backups/2` to manage disk space
   """
+
+  # Maximum compressed file size to load (100 MB)
+  @max_backup_read_bytes 100 * 1024 * 1024
 
   @doc """
   Creates a timestamped, compressed backup of an event log.
@@ -45,11 +24,6 @@ defmodule Core.Backup do
 
   - `{:ok, backup_path}` - Path to the created backup file
   - `{:error, term()}` - Error creating backup
-
-  ## Examples
-
-      {:ok, path} = Core.Backup.backup_events("data/events.jsonl", "backups/")
-      # => {:ok, "backups/events_20260211T100000Z.jsonl.gz"}
   """
   @spec backup_events(Path.t(), Path.t()) :: {:ok, Path.t()} | {:error, term()}
   def backup_events(events_path, backup_dir) do
@@ -75,18 +49,7 @@ defmodule Core.Backup do
     end
   end
 
-  @doc """
-  Creates a backup with a custom prefix.
-
-  ## Examples
-
-      {:ok, path} = Core.Backup.backup_events_with_prefix(
-        "data/events.jsonl",
-        "backups/",
-        "daily"
-      )
-      # => {:ok, "backups/daily_20260211T100000Z.jsonl.gz"}
-  """
+  @doc "Creates a backup with a custom prefix."
   @spec backup_events_with_prefix(Path.t(), Path.t(), String.t()) ::
           {:ok, Path.t()} | {:error, term()}
   def backup_events_with_prefix(events_path, backup_dir, prefix) do
@@ -126,18 +89,12 @@ defmodule Core.Backup do
 
   - `:ok` - Successfully restored
   - `{:error, term()}` - Error restoring
-
-  ## Examples
-
-      :ok = Core.Backup.restore_events(
-        "backups/events_20260211T100000Z.jsonl.gz",
-        "data/events.jsonl"
-      )
   """
   @spec restore_events(Path.t(), Path.t()) :: :ok | {:error, term()}
   def restore_events(backup_path, events_path) do
     with :ok <- validate_path(backup_path),
          :ok <- validate_path(events_path),
+         :ok <- check_file_size(backup_path, @max_backup_read_bytes),
          {:ok, compressed} <- File.read(backup_path) do
       content = :zlib.gunzip(compressed)
 
@@ -167,19 +124,6 @@ defmodule Core.Backup do
   Lists all backups in a directory with metadata.
 
   Returns backups sorted by timestamp, newest first.
-
-  ## Examples
-
-      backups = Core.Backup.list_backups("backups/")
-      # [
-      #   %{
-      #     path: "backups/events_20260211T100000Z.jsonl.gz",
-      #     timestamp: ~U[2026-02-11 10:00:00Z],
-      #     size: 12345,
-      #     compressed: true
-      #   },
-      #   ...
-      # ]
   """
   @spec list_backups(Path.t()) :: [map()]
   def list_backups(backup_dir) do
@@ -200,6 +144,9 @@ defmodule Core.Backup do
             compressed: String.ends_with?(file, ".gz")
           }
         end)
+        # Files without a parseable timestamp aren't usable backups —
+        # and sorting DateTime against nil would crash.
+        |> Enum.reject(&is_nil(&1.timestamp))
         |> Enum.sort_by(& &1.timestamp, {:desc, DateTime})
 
       {:error, :enoent} ->
@@ -210,24 +157,8 @@ defmodule Core.Backup do
     end
   end
 
-  @doc """
-  Gets information about a specific backup.
-
-  ## Examples
-
-      {:ok, info} = Core.Backup.backup_info("backups/events_20260211T100000Z.jsonl.gz")
-      # %{
-      #   path: "backups/events_20260211T100000Z.jsonl.gz",
-      #   size: 12345,
-      #   uncompressed_size: 45678,
-      #   event_count: 1234,
-      #   timestamp: ~U[2026-02-11 10:00:00Z]
-      # }
-  """
+  @doc "Gets information about a specific backup."
   @spec backup_info(Path.t()) :: {:ok, map()} | {:error, term()}
-  # Maximum compressed file size to load (100 MB)
-  @max_backup_read_bytes 100 * 1024 * 1024
-
   def backup_info(backup_path) do
     with :ok <- validate_path(backup_path),
          :ok <- check_file_size(backup_path, @max_backup_read_bytes),
@@ -276,10 +207,6 @@ defmodule Core.Backup do
 
   - `:ok` - Cleanup completed
   - `{:error, term()}` - Error during cleanup
-
-  ## Examples
-
-      :ok = Core.Backup.cleanup_old_backups("backups/", 10)
   """
   @spec cleanup_old_backups(Path.t(), pos_integer()) :: :ok | {:error, term()}
   def cleanup_old_backups(backup_dir, keep_count) when keep_count > 0 do
@@ -300,10 +227,6 @@ defmodule Core.Backup do
 
   - `backup_dir` - Directory containing backups
   - `max_age_days` - Maximum age in days
-
-  ## Examples
-
-      :ok = Core.Backup.cleanup_by_age("backups/", 30)  # Remove backups older than 30 days
   """
   @spec cleanup_by_age(Path.t(), pos_integer()) :: :ok
   def cleanup_by_age(backup_dir, max_age_days) when max_age_days > 0 do
@@ -320,14 +243,7 @@ defmodule Core.Backup do
     :ok
   end
 
-  @doc """
-  Verifies a backup can be read and decompressed.
-
-  ## Examples
-
-      :ok = Core.Backup.verify("backups/events_20260211T100000Z.jsonl.gz")
-      {:error, :invalid_gzip} = Core.Backup.verify("corrupted.jsonl.gz")
-  """
+  @doc "Verifies a backup can be read and decompressed."
   @spec verify(Path.t()) :: :ok | {:error, term()}
   def verify(backup_path) do
     with :ok <- validate_path(backup_path),
@@ -375,10 +291,6 @@ defmodule Core.Backup do
       {:ok, %{events: events_backup_path, snapshots: snapshot_backups, timestamp: timestamp}}
     end
   end
-
-  # ─────────────────────────────────────────────────────────────
-  # Private Functions
-  # ─────────────────────────────────────────────────────────────
 
   defp copy_snapshots(snapshots_dir, backup_dir, timestamp) do
     case File.ls(snapshots_dir) do

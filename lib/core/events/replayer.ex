@@ -2,37 +2,11 @@ defmodule Core.Events.Replayer do
   @moduledoc """
   Replays events to rebuild state.
 
-  Reads events from a JSONL file and applies them through a reducer
-  function to reconstruct application state.
-
   ## Guarantees
 
   - **Deterministic**: Same events produce same state
   - **Idempotent**: Replaying already-applied events is safe
   - **Ordered**: Events applied in sequence order
-
-  ## Usage
-
-      # Define a reducer function
-      reducer = fn event, state ->
-        case event do
-          %CreditsReserved{} = e ->
-            put_in(state.reservations[e.reference], e.amount)
-
-          %CreditsReleased{} = e ->
-            {_, updated} = pop_in(state.reservations[e.reference])
-            updated
-
-          _ ->
-            state
-        end
-      end
-
-      # Replay all events
-      {:ok, state} = Core.Events.Replayer.replay("events.jsonl", reducer, initial_state)
-
-      # Replay from a specific sequence (for partial replay after snapshot)
-      {:ok, state} = Core.Events.Replayer.replay_from("events.jsonl", 1000, reducer, snapshot_state)
   """
 
   alias Core.Events.{Loader, Serializer}
@@ -55,13 +29,6 @@ defmodule Core.Events.Replayer do
 
   - `{:ok, final_state}` - Success with rebuilt state
   - `{:error, term()}` - Error reading or processing events
-
-  ## Examples
-
-      iex> reducer = fn e, acc -> [e | acc] end
-      iex> {:ok, events} = Core.Events.Replayer.replay("events.jsonl", reducer, [])
-      iex> is_list(events)
-      true
   """
   @spec replay(Path.t(), (struct(), any() -> any()), any(), keyword()) ::
           {:ok, any()} | {:error, term()}
@@ -100,19 +67,6 @@ defmodule Core.Events.Replayer do
   - `from_seq` - Starting sequence number (inclusive)
   - `reducer` - Function `(event, state) -> new_state`
   - `initial_state` - State to start from (typically from snapshot)
-
-  ## Examples
-
-      # Load snapshot at sequence 1000
-      {:ok, snapshot} = StateSnapshot.load_latest(snapshots_dir)
-
-      # Replay only events after the snapshot
-      {:ok, state} = Core.Events.Replayer.replay_from(
-        "events.jsonl",
-        snapshot.sequence + 1,
-        reducer,
-        snapshot.state
-      )
   """
   @spec replay_from(Path.t(), pos_integer(), (struct(), any() -> any()), any(), keyword()) ::
           {:ok, any()} | {:error, term()}
@@ -199,17 +153,6 @@ defmodule Core.Events.Replayer do
   - `to_seq` - Ending sequence number (inclusive)
   - `reducer` - Function `(event, state) -> new_state`
   - `initial_state` - Starting state
-
-  ## Examples
-
-      # Replay events from sequence 100 to 200
-      {:ok, state} = Core.Events.Replayer.replay_range(
-        "events.jsonl",
-        100,
-        200,
-        reducer,
-        initial_state
-      )
   """
   @spec replay_range(
           Path.t(),
@@ -245,10 +188,6 @@ defmodule Core.Events.Replayer do
       {:ok, final_state}
     end
   end
-
-  # ─────────────────────────────────────────────────────────────
-  # Private Functions
-  # ─────────────────────────────────────────────────────────────
 
   defp sort_by_sequence(events) do
     Enum.sort_by(events, &get_sequence/1)

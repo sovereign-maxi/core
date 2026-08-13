@@ -15,12 +15,19 @@ defmodule Core.IdempotencyTest do
 
     test "generates key with three components" do
       key = Idempotency.key("withdraw", pubkey_hash: "user1", idempotency_key: "req_123")
-      assert key == "withdraw:user1:req_123"
+      # Components are sorted by key name: idempotency_key < pubkey_hash
+      assert key == "withdraw:req_123:user1"
     end
 
     test "converts non-string values to strings" do
       key = Idempotency.key("order", id: 12_345, amount: 5000)
-      assert key == "order:12345:5000"
+      assert key == "order:5000:12345"
+    end
+
+    test "is independent of keyword ordering" do
+      a = Idempotency.key("reserve", pubkey_hash: "user1", reference: "bet_1")
+      b = Idempotency.key("reserve", reference: "bet_1", pubkey_hash: "user1")
+      assert a == b
     end
   end
 

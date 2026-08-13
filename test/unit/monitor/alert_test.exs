@@ -122,7 +122,7 @@ defmodule Core.Monitor.AlertTest do
       assert Alert.evaluate(rule, metrics) == :critical
     end
 
-    test "returns :ok when metric path not found" do
+    test "returns :unknown when metric path not found" do
       rule =
         Alert.new(
           name: :test,
@@ -133,7 +133,8 @@ defmodule Core.Monitor.AlertTest do
         )
 
       metrics = %{memory: %{total: 50}}
-      assert Alert.evaluate(rule, metrics) == :ok
+      # Missing data must never read as healthy
+      assert Alert.evaluate(rule, metrics) == :unknown
     end
   end
 
@@ -276,6 +277,91 @@ defmodule Core.Monitor.AlertTest do
 
       assert {:resolve, new_state} = Alert.check_transition(state, :ok, rule, now)
       assert new_state.status == :ok
+    end
+  end
+
+  describe "check_transition/4 state machine regressions" do
+    test "escalation suppressed by cooldown fires once the cooldown expires" do
+      rule =
+        Alert.new(
+          name: :test,
+          metric_path: [],
+          condition: :gt,
+          warning_threshold: 0,
+          critical_threshold: 0,
+          cooldown_ms: 60_000,
+          recovery_ms: 30_000
+        )
+
+      t0 = DateTime.utc_now()
+      {:fire, s1} = Alert.check_transition(Alert.initial_state(), :warning, rule, t0)
+
+      # Critical escalation inside the cooldown — suppressed, NOT committed
+      t1 = DateTime.add(t0, 10, :second)
+      {:suppress, s2} = Alert.check_transition(s1, :critical, rule, t1)
+      assert s2.status == :warning
+
+      # Once the cooldown expires, the still-critical sample fires
+      t2 = DateTime.add(t0, 70, :second)
+      assert {:fire, s3} = Alert.check_transition(s2, :critical, rule, t2)
+      assert s3.status == :critical
+    end
+
+    test "relapse during recovery restarts the recovery window" do
+      rule =
+        Alert.new(
+          name: :test,
+          metric_path: [],
+          condition: :gt,
+          warning_threshold: 0,
+          critical_threshold: 0,
+          cooldown_ms: 60_000,
+          recovery_ms: 30_000
+        )
+
+      t0 = DateTime.utc_now()
+      {:fire, s1} = Alert.check_transition(Alert.initial_state(), :warning, rule, t0)
+
+      # Metric recovers at t+5s — recovery window starts
+      t1 = DateTime.add(t0, 5, :second)
+      {:suppress, s2} = Alert.check_transition(s1, :ok, rule, t1)
+      assert s2.recovery_started_at == t1
+
+      # Relapse at t+10s — the window must reset
+      t2 = DateTime.add(t0, 10, :second)
+      {:suppress, s3} = Alert.check_transition(s2, :warning, rule, t2)
+      assert s3.recovery_started_at == nil
+
+      # Healthy again at t+15s — a new window starts there
+      t3 = DateTime.add(t0, 15, :second)
+      {:suppress, s4} = Alert.check_transition(s3, :ok, rule, t3)
+      assert s4.recovery_started_at == t3
+
+      # t+40s is 35s after the FIRST ok but only 25s into the new window
+      t4 = DateTime.add(t0, 40, :second)
+      assert {:suppress, _} = Alert.check_transition(s4, :ok, rule, t4)
+
+      # t+50s is 35s into the new window — resolves
+      t5 = DateTime.add(t0, 50, :second)
+      assert {:resolve, _} = Alert.check_transition(s4, :ok, rule, t5)
+    end
+
+    test ":unknown holds state — neither fires nor resolves" do
+      rule =
+        Alert.new(
+          name: :test,
+          metric_path: [],
+          condition: :gt,
+          warning_threshold: 0,
+          critical_threshold: 0,
+          cooldown_ms: 0,
+          recovery_ms: 0
+        )
+
+      state = %{Alert.initial_state() | status: :warning, last_fired: DateTime.utc_now()}
+
+      assert {:suppress, ^state} =
+               Alert.check_transition(state, :unknown, rule, DateTime.utc_now())
     end
   end
 

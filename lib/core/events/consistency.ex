@@ -2,24 +2,9 @@ defmodule Core.Events.Consistency do
   @moduledoc """
   Validates event log consistency.
 
-  Provides functions to verify the integrity of event logs:
-  - Sequence number continuity (no gaps)
-  - Timestamp monotonicity (events in time order)
-  - Type validity (all events decode to known types)
-
-  ## Usage
-
-      # Verify no gaps in sequence numbers
-      :ok = Core.Events.Consistency.verify_sequence("events.jsonl")
-
-      # Check timestamp ordering (soft check - returns warnings)
-      case Core.Events.Consistency.verify_timestamps("events.jsonl") do
-        :ok -> IO.puts("All timestamps in order")
-        {:warning, issues} -> IO.inspect(issues, label: "Out-of-order events")
-      end
-
-      # Verify all event types are known
-      :ok = Core.Events.Consistency.verify_types("events.jsonl")
+  Verifies sequence number continuity (no gaps), timestamp monotonicity
+  (events in time order), and type validity (all events decode to known
+  types).
   """
 
   alias Core.Events.Serializer
@@ -29,14 +14,6 @@ defmodule Core.Events.Consistency do
 
   Sequence numbers should be consecutive starting from 1.
   Returns an error with the position where a gap was detected.
-
-  ## Examples
-
-      iex> Core.Events.Consistency.verify_sequence("events.jsonl")
-      :ok
-
-      iex> Core.Events.Consistency.verify_sequence("corrupted.jsonl")
-      {:error, {:gap_at, 42}}
   """
   @spec verify_sequence(Path.t(), keyword()) ::
           :ok
@@ -70,14 +47,6 @@ defmodule Core.Events.Consistency do
 
   Returns `:ok` if all timestamps are in order, or `{:warning, list}`
   with details of any out-of-order events.
-
-  ## Examples
-
-      iex> Core.Events.Consistency.verify_timestamps("events.jsonl")
-      :ok
-
-      iex> Core.Events.Consistency.verify_timestamps("unordered.jsonl")
-      {:warning, [{5, ~U[2026-02-11 10:00:00Z]}, {8, ~U[2026-02-11 09:59:00Z]}]}
   """
   @spec verify_timestamps(Path.t(), keyword()) ::
           :ok | {:warning, [{pos_integer(), DateTime.t()}]} | {:error, term()}
@@ -115,14 +84,6 @@ defmodule Core.Events.Consistency do
   ## Options
 
   - `:registry` - Custom event type registry module
-
-  ## Examples
-
-      iex> Core.Events.Consistency.verify_types("events.jsonl")
-      :ok
-
-      iex> Core.Events.Consistency.verify_types("bad_types.jsonl")
-      {:error, {:unknown_type, "MyApp.Events.DeletedEvent"}}
   """
   @spec verify_types(Path.t(), keyword()) :: :ok | {:error, {:unknown_type, String.t()}}
   def verify_types(path, opts \\ []) do
@@ -157,15 +118,6 @@ defmodule Core.Events.Consistency do
   ## Options
 
   - `:algorithm` - Hash algorithm (`:sha256`, `:sha`, `:md5`). Default: `:sha256`
-
-  ## Examples
-
-      iex> checksum = Core.Events.Consistency.compute_checksum("events.jsonl")
-      iex> Core.Events.Consistency.verify_checksum("events.jsonl", checksum)
-      :ok
-
-      iex> Core.Events.Consistency.verify_checksum("events.jsonl", "wrong")
-      {:error, :checksum_mismatch}
   """
   @spec verify_checksum(Path.t(), String.t(), keyword()) :: :ok | {:error, :checksum_mismatch}
   def verify_checksum(path, expected_checksum, opts \\ []) do
@@ -184,12 +136,6 @@ defmodule Core.Events.Consistency do
   ## Options
 
   - `:algorithm` - Hash algorithm (`:sha256`, `:sha`, `:md5`). Default: `:sha256`
-
-  ## Examples
-
-      iex> checksum = Core.Events.Consistency.compute_checksum("events.jsonl")
-      iex> String.length(checksum) == 64
-      true
   """
   @spec compute_checksum(Path.t(), keyword()) :: String.t()
   def compute_checksum(path, opts \\ []) do
@@ -212,16 +158,6 @@ defmodule Core.Events.Consistency do
   Runs all consistency checks on an event file.
 
   Returns a summary of all checks performed.
-
-  ## Examples
-
-      iex> Core.Events.Consistency.verify_all("events.jsonl")
-      %{
-        sequence: :ok,
-        timestamps: :ok,
-        types: :ok,
-        event_count: 1234
-      }
   """
   @spec verify_all(Path.t(), keyword()) :: map()
   def verify_all(path, opts \\ []) do
@@ -233,14 +169,7 @@ defmodule Core.Events.Consistency do
     }
   end
 
-  @doc """
-  Counts the number of events in a file.
-
-  ## Examples
-
-      iex> Core.Events.Consistency.count_events("events.jsonl")
-      1234
-  """
+  @doc "Counts the number of events in a file."
   @spec count_events(Path.t()) :: non_neg_integer()
   def count_events(path) do
     path
@@ -269,10 +198,6 @@ defmodule Core.Events.Consistency do
         0
     end
   end
-
-  # ─────────────────────────────────────────────────────────────
-  # Private Functions
-  # ─────────────────────────────────────────────────────────────
 
   defp check_sequence_start(seqs, first, start_from) do
     if start_from != nil and first != start_from do

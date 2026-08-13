@@ -5,18 +5,6 @@ defmodule Core.Monitor.Alert do
   Defines alert rules with warning/critical thresholds and evaluates
   them against collected metrics. Includes built-in presets for common
   BEAM monitoring scenarios.
-
-  ## Usage
-
-      # Use a preset
-      rule = Core.Monitor.Alert.preset(:memory_pressure)
-
-      # Evaluate against metrics
-      severity = Core.Monitor.Alert.evaluate(rule, metrics)
-
-      # Track state transitions
-      state = Core.Monitor.Alert.initial_state()
-      {action, new_state} = Core.Monitor.Alert.check_transition(state, severity, rule, now)
   """
 
   @type t :: %__MODULE__{
@@ -68,12 +56,17 @@ defmodule Core.Monitor.Alert do
   """
   @spec preset(atom()) :: t()
   def preset(:memory_pressure) do
+    # Thresholds are fractions of TOTAL HOST RAM (not VM-reported
+    # memory): a BEAM container is OOM-killed by the host, so the alert
+    # must key off the host's ceiling.
+    total = host_total_memory()
+
     %__MODULE__{
       name: :memory_pressure,
       metric_path: [:memory, :total],
       condition: :gt,
-      warning_threshold: 0.8 * :erlang.system_info(:wordsize) * 1_073_741_824,
-      critical_threshold: 0.9 * :erlang.system_info(:wordsize) * 1_073_741_824,
+      warning_threshold: trunc(total * 0.8),
+      critical_threshold: trunc(total * 0.9),
       cooldown_ms: 60_000,
       recovery_ms: 30_000
     }
@@ -162,8 +155,10 @@ defmodule Core.Monitor.Alert do
   - `:ok` - Metric within normal range
   - `:warning` - Warning threshold exceeded
   - `:critical` - Critical threshold exceeded
+  - `:unknown` - Metric missing (broken collector, renamed key). Never
+    treated as healthy — `check_transition/4` holds state on `:unknown`.
   """
-  @spec evaluate(t(), map()) :: :ok | :warning | :critical
+  @spec evaluate(t(), map()) :: :ok | :warning | :critical | :unknown
   def evaluate(%__MODULE__{} = rule, metrics) do
     case get_metric(metrics, rule.metric_path) do
       {:ok, value} ->
@@ -174,7 +169,9 @@ defmodule Core.Monitor.Alert do
         end
 
       :error ->
-        :ok
+        # Missing data is not health. Reading a broken collector as :ok
+        # would resolve live alerts and mask the outage itself.
+        :unknown
     end
   end
 
@@ -206,20 +203,31 @@ defmodule Core.Monitor.Alert do
   @doc """
   Checks state transitions for alert firing, resolution, and suppression.
 
+  Timing uses the caller-supplied `now` (wall clock). Callers should pass
+  `DateTime.utc_now/0` consistently — a backward clock jump stalls
+  cooldown/recovery, a forward jump shortens them.
+
   ## Returns
 
   - `{:fire, updated_state}` - Alert should fire (new or escalated)
   - `{:resolve, updated_state}` - Alert should resolve
   - `{:suppress, updated_state}` - Alert suppressed (cooldown or recovery pending)
   """
-  @spec check_transition(alert_state(), :ok | :warning | :critical, t(), DateTime.t()) ::
+  @spec check_transition(alert_state(), :ok | :warning | :critical | :unknown, t(), DateTime.t()) ::
           {:fire | :resolve | :suppress, alert_state()}
   def check_transition(state, new_severity, rule, now) do
     prev = state.status
 
     cond do
-      prev == new_severity ->
+      new_severity == :unknown ->
+        # No data — hold the current state (neither fire nor resolve).
         {:suppress, state}
+
+      prev == new_severity ->
+        # Same severity again. If a recovery was in progress, this is a
+        # relapse: restart the window so resolution measures continuous
+        # health, not time since the first good sample.
+        {:suppress, %{state | recovery_started_at: nil}}
 
       escalation?(new_severity, prev) ->
         handle_escalation(state, new_severity, rule, now)
@@ -245,10 +253,6 @@ defmodule Core.Monitor.Alert do
     }
   end
 
-  # ─────────────────────────────────────────────────────────────
-  # Private Functions
-  # ─────────────────────────────────────────────────────────────
-
   defp fetch_nested(key, %{} = map) do
     case Map.fetch(map, key) do
       {:ok, value} -> {:cont, value}
@@ -272,7 +276,12 @@ defmodule Core.Monitor.Alert do
          recovery_started_at: nil
        }}
     else
-      {:suppress, %{state | status: new_severity, entered_at: now, recovery_started_at: nil}}
+      # Suppressed by cooldown — do NOT commit the new severity. Keeping
+      # the fired status means the escalation is re-evaluated on the next
+      # sample and fires once the cooldown expires; committing it here
+      # would make `prev == new_severity` match and silence the
+      # escalation forever.
+      {:suppress, %{state | recovery_started_at: nil}}
     end
   end
 
@@ -310,6 +319,18 @@ defmodule Core.Monitor.Alert do
     case state.last_fired do
       nil -> true
       last -> DateTime.diff(now, last, :millisecond) >= rule.cooldown_ms
+    end
+  end
+
+  # Host total RAM in bytes, read from /proc/meminfo on Linux. Falls
+  # back to 8 GiB when the host total can't be determined — non-Linux
+  # hosts should build the rule with explicit thresholds via new/1.
+  defp host_total_memory do
+    with {:ok, contents} <- File.read("/proc/meminfo"),
+         [_, kb] <- Regex.run(~r/MemTotal:\s+(\d+)\s+kB/, contents) do
+      String.to_integer(kb) * 1024
+    else
+      _ -> 8 * 1_073_741_824
     end
   end
 end

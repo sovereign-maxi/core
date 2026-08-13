@@ -175,4 +175,24 @@ defmodule Core.Events.SequencedWriterTest do
       GenServer.stop(pid)
     end
   end
+
+  describe "sequence recovery failure" do
+    test "refuses to start when the event file is unreadable", %{tmp_dir: tmp_dir} do
+      # A directory as the events path makes File.read fail with :eisdir.
+      # Restarting numbering at 1 here would append duplicate sequence
+      # numbers to an existing log — the failure must be loud.
+      dir_as_file = Path.join(tmp_dir, "a_directory")
+      File.mkdir_p!(dir_as_file)
+
+      Process.flag(:trap_exit, true)
+
+      assert {:error, {%RuntimeError{message: msg}, _stack}} =
+               SequencedWriter.start_link(
+                 path: dir_as_file,
+                 name: :"writer_#{:erlang.unique_integer()}"
+               )
+
+      assert msg =~ "cannot read"
+    end
+  end
 end

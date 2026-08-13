@@ -1,18 +1,5 @@
 defmodule Core.Monitor.Events do
-  @moduledoc """
-  Event structs for the Core monitoring subsystem.
-
-  ## Events
-
-  - `MetricsCollected` - BEAM VM metrics snapshot
-  - `AlertTriggered` - Alert threshold exceeded
-  - `AlertResolved` - Alert condition cleared
-  - `HealthChanged` - System health status changed
-  """
-
-  # ─────────────────────────────────────────────────────────────
-  # MetricsCollected
-  # ─────────────────────────────────────────────────────────────
+  @moduledoc false
 
   defmodule MetricsCollected do
     @moduledoc """
@@ -34,10 +21,6 @@ defmodule Core.Monitor.Events do
 
     defstruct [:metrics, :node, :timestamp, version: 1]
   end
-
-  # ─────────────────────────────────────────────────────────────
-  # AlertTriggered
-  # ─────────────────────────────────────────────────────────────
 
   defmodule AlertTriggered do
     @moduledoc """
@@ -80,10 +63,6 @@ defmodule Core.Monitor.Events do
     ]
   end
 
-  # ─────────────────────────────────────────────────────────────
-  # AlertResolved
-  # ─────────────────────────────────────────────────────────────
-
   defmodule AlertResolved do
     @moduledoc """
     An alert condition has been cleared.
@@ -108,10 +87,6 @@ defmodule Core.Monitor.Events do
 
     defstruct [:alert_name, :previous_severity, :duration_ms, :message, :timestamp, version: 1]
   end
-
-  # ─────────────────────────────────────────────────────────────
-  # HealthChanged
-  # ─────────────────────────────────────────────────────────────
 
   defmodule HealthChanged do
     @moduledoc """

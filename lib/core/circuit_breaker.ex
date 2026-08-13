@@ -20,37 +20,8 @@ defmodule Core.CircuitBreaker do
   - **OPEN**: Service is down, calls fail immediately with `:circuit_open`
   - **HALF_OPEN**: Testing if service recovered, limited calls allowed
 
-  ## Usage
-
-  Start circuit breakers for each external service:
-
-      # In your supervision tree
-      children = [
-        {Registry, keys: :unique, name: Core.CircuitBreaker.Registry},
-        {Core.CircuitBreaker, service: :breez_api},
-        {Core.CircuitBreaker, service: :binance_api, failure_threshold: 3}
-      ]
-
-  Make calls through the circuit breaker:
-
-      case Core.CircuitBreaker.call(:breez_api, fn -> BreezAPI.send_payment(invoice) end) do
-        {:ok, result} ->
-          handle_success(result)
-
-        {:error, :circuit_open} ->
-          # Service is down - queue for retry or return error
-          {:error, :service_unavailable}
-
-        {:error, reason} ->
-          # Call attempted but failed
-          handle_failure(reason)
-      end
-
-  ## Options
-
-  - `:failure_threshold` - Failures before opening (default: 5)
-  - `:success_threshold` - Successes in half-open before closing (default: 3)
-  - `:timeout_ms` - Time before attempting recovery (default: 30,000)
+  Start one per external service under a supervisor with
+  `Core.CircuitBreaker.Registry`, then wrap calls with `call/2`.
   """
 
   use GenServer
@@ -74,10 +45,6 @@ defmodule Core.CircuitBreaker do
   ]
 
   @type state :: :closed | :open | :half_open
-
-  # ─────────────────────────────────────────────────────────────
-  # Public API
-  # ─────────────────────────────────────────────────────────────
 
   @doc """
   Starts a circuit breaker for a service.
@@ -107,16 +74,6 @@ defmodule Core.CircuitBreaker do
   - `{:ok, result}` - Call succeeded
   - `{:error, :circuit_open}` - Circuit is open, call not attempted
   - `{:error, reason}` - Call failed with reason
-
-  ## Examples
-
-      Core.CircuitBreaker.call(:binance_api, fn ->
-        case HTTPoison.get(url) do
-          {:ok, %{status_code: 200} = resp} -> {:ok, resp}
-          {:ok, %{status_code: code}} -> {:error, {:http_error, code}}
-          {:error, reason} -> {:error, reason}
-        end
-      end)
   """
   @spec call(atom(), (-> {:ok, any()} | {:error, any()})) ::
           {:ok, any()} | {:error, :circuit_open | any()}
@@ -135,33 +92,13 @@ defmodule Core.CircuitBreaker do
     GenServer.call(via(service), {:call, fun}, timeout)
   end
 
-  @doc """
-  Gets the current circuit state.
-
-  ## Examples
-
-      :closed = Core.CircuitBreaker.get_state(:binance_api)
-      :open = Core.CircuitBreaker.get_state(:failing_service)
-  """
+  @doc "Gets the current circuit state."
   @spec get_state(atom()) :: state()
   def get_state(service) do
     GenServer.call(via(service), :get_state)
   end
 
-  @doc """
-  Gets detailed circuit breaker status.
-
-  ## Examples
-
-      status = Core.CircuitBreaker.status(:binance_api)
-      # %{
-      #   state: :closed,
-      #   failures: 2,
-      #   successes: 0,
-      #   last_error: {:http_error, 500},
-      #   last_failure_time: ~U[2026-02-11 10:00:00Z]
-      # }
-  """
+  @doc "Gets detailed circuit breaker status."
   @spec status(atom()) :: map()
   def status(service) do
     GenServer.call(via(service), :status)
@@ -171,10 +108,6 @@ defmodule Core.CircuitBreaker do
   Manually resets the circuit to closed state.
 
   Use this after manually verifying a service is healthy.
-
-  ## Examples
-
-      :ok = Core.CircuitBreaker.reset(:binance_api)
   """
   @spec reset(atom()) :: :ok
   def reset(service) do
@@ -185,10 +118,6 @@ defmodule Core.CircuitBreaker do
   Manually trips the circuit to open state.
 
   Use this to proactively disable a service.
-
-  ## Examples
-
-      :ok = Core.CircuitBreaker.trip(:binance_api)
   """
   @spec trip(atom()) :: :ok
   def trip(service) do
@@ -205,10 +134,6 @@ defmodule Core.CircuitBreaker do
       [] -> false
     end
   end
-
-  # ─────────────────────────────────────────────────────────────
-  # GenServer Implementation
-  # ─────────────────────────────────────────────────────────────
 
   @impl true
   def init(opts) do
@@ -280,10 +205,6 @@ defmodule Core.CircuitBreaker do
     new_state = %{state | state: :open, last_failure_time: System.monotonic_time(:millisecond)}
     {:noreply, new_state}
   end
-
-  # ─────────────────────────────────────────────────────────────
-  # State Transitions
-  # ─────────────────────────────────────────────────────────────
 
   defp execute_in_closed(fun, state) do
     case safe_execute(fun) do

@@ -115,8 +115,27 @@ defmodule Core.Monitor.HealthTest do
 
     test "handles empty module list" do
       result = Health.check_all([])
-      assert result.status == :healthy
+      # A deploy with no checks wired must not report green
+      assert result.status == :unhealthy
       assert result.healthy == 0
+    end
+
+    test "malformed check results are coerced to unhealthy, not a crash" do
+      defmodule WeirdCheck do
+        def name, do: :weird_service
+        def check, do: {:on_fire, %{}}
+      end
+
+      defmodule NonTupleCheck do
+        def name, do: :non_tuple_service
+        def check, do: :healthy
+      end
+
+      result = Health.check_all([HealthyCheck, WeirdCheck, NonTupleCheck])
+      assert result.status == :unhealthy
+      assert result.healthy == 1
+      assert result.checks.weird_service.status == :unhealthy
+      assert result.checks.non_tuple_service.status == :unhealthy
     end
   end
 

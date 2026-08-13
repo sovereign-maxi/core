@@ -84,6 +84,31 @@ defmodule Core.StateSnapshotTest do
     test "returns error for non-existent directory" do
       assert {:error, :no_snapshot} = StateSnapshot.load_latest("/non/existent/path")
     end
+
+    test "falls back to older valid snapshot when newest is corrupt", %{tmp_dir: tmp_dir} do
+      :ok = StateSnapshot.save(StateSnapshot.create(%{v: 1}, 100), tmp_dir)
+      :ok = StateSnapshot.save(StateSnapshot.create(%{v: 2}, 200), tmp_dir)
+
+      # Corrupt the newest snapshot
+      File.write!(Path.join(tmp_dir, "snapshot_200.bin"), "garbage")
+
+      assert {:ok, loaded} = StateSnapshot.load_latest(tmp_dir)
+      assert loaded.sequence == 100
+      assert loaded.state == %{v: 1}
+    end
+
+    test "returns :no_snapshot when every snapshot is corrupt", %{tmp_dir: tmp_dir} do
+      :ok = StateSnapshot.save(StateSnapshot.create(%{v: 1}, 100), tmp_dir)
+      File.write!(Path.join(tmp_dir, "snapshot_100.bin"), "garbage")
+
+      assert {:error, :no_snapshot} = StateSnapshot.load_latest(tmp_dir)
+    end
+
+    test "save leaves no tmp files behind", %{tmp_dir: tmp_dir} do
+      :ok = StateSnapshot.save(StateSnapshot.create(%{v: 1}, 100), tmp_dir)
+
+      assert File.ls!(tmp_dir) == ["snapshot_100.bin"]
+    end
   end
 
   describe "list/1" do

@@ -275,6 +275,48 @@ defmodule Core.Events.SerializerTest do
       assert length(decoded) == 1
     end
 
+    test "logs a warning when skipping invalid lines", %{path: path} do
+      event = %UserCreated{
+        user_id: "1",
+        name: "Alice",
+        timestamp: ~U[2024-01-15 10:30:00Z],
+        version: 1
+      }
+
+      {:ok, line} = Serializer.encode_line(event)
+      File.write!(path, "invalid json\n#{line}also invalid\n")
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert {:ok, decoded} = Serializer.decode_file(path)
+          assert length(decoded) == 1
+        end)
+
+      assert log =~ "skipped 2 malformed line(s)"
+    end
+
+    test "on_error :halt returns an error tuple instead of raising", %{path: path} do
+      File.write!(path, "not json\n")
+
+      assert {:error, _reason} = Serializer.decode_file(path, on_error: :halt)
+    end
+
+    test "preserves __seq__ metadata through decode" do
+      json =
+        ~s({"_type":"Core.Test.Events.UserCreated","_v":1,"user_id":"1","name":"A","__seq__":9})
+
+      assert {:ok, event} = Serializer.decode(json)
+      assert Map.get(event, :__seq__) == 9
+    end
+
+    test "converts float values in decimal fields" do
+      json = ~s({"_type":"Core.Test.Events.CreditsReserved","_v":1,"amount":123.45})
+
+      assert {:ok, event} = Serializer.decode(json)
+      assert %Decimal{} = event.amount
+      assert Decimal.equal?(event.amount, Decimal.from_float(123.45))
+    end
+
     test "returns error for missing file" do
       assert {:error, {:file_error, :enoent}} = Serializer.decode_file("/nonexistent/file.jsonl")
     end

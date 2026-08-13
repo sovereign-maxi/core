@@ -3,19 +3,6 @@ defmodule Core.Events.Loader do
   Load and migrate events from JSONL files.
 
   Combines serialization and migration into a single loading step.
-
-  ## Examples
-
-      # Load without migration
-      {:ok, events} = Core.Events.Loader.load("events.jsonl")
-
-      # Load with migration
-      {:ok, events} = Core.Events.Loader.load_and_migrate("events.jsonl", MyMigrations)
-
-      # Stream for large files
-      Core.Events.Loader.stream("events.jsonl")
-      |> Stream.filter(&match?({:ok, _}, &1))
-      |> Enum.each(&process_event/1)
   """
 
   alias Core.Events.{Migrator, Serializer}
@@ -27,12 +14,6 @@ defmodule Core.Events.Loader do
 
   - `:registry` - Event type registry for custom module resolution
   - `:on_error` - `:skip` (default) or `:halt`
-
-  ## Examples
-
-      iex> {:ok, events} = Core.Events.Loader.load("events.jsonl")
-      iex> is_list(events)
-      true
   """
   @spec load(Path.t(), keyword()) :: {:ok, [struct()]} | {:error, term()}
   def load(path, opts \\ []) do
@@ -47,12 +28,6 @@ defmodule Core.Events.Loader do
   - `:registry` - Event type registry for custom module resolution
   - `:migrations` - Migration registry module
   - `:on_error` - `:skip` (default) or `:halt`
-
-  ## Examples
-
-      iex> {:ok, events} = Core.Events.Loader.load_and_migrate("events.jsonl", MyMigrations)
-      iex> Enum.all?(events, &(&1.version == current_version))
-      true
   """
   @spec load_and_migrate(Path.t(), module(), keyword()) :: {:ok, [struct()]} | {:error, term()}
   def load_and_migrate(path, migrations, opts \\ []) do
@@ -66,29 +41,14 @@ defmodule Core.Events.Loader do
   Streams events from a JSONL file.
 
   Returns a Stream of `{:ok, event}` or `{:error, reason}` tuples.
-
   Useful for processing large files without loading all into memory.
-
-  ## Examples
-
-      Core.Events.Loader.stream("events.jsonl")
-      |> Stream.filter(&match?({:ok, _}, &1))
-      |> Stream.map(fn {:ok, e} -> e end)
-      |> Enum.take(100)
   """
   @spec stream(Path.t(), keyword()) :: Enumerable.t()
   def stream(path, opts \\ []) do
     Serializer.stream_file(path, opts)
   end
 
-  @doc """
-  Streams events with migration applied.
-
-  ## Examples
-
-      Core.Events.Loader.stream_and_migrate("events.jsonl", MyMigrations)
-      |> Enum.each(&process_event/1)
-  """
+  @doc "Streams events with migration applied."
   @spec stream_and_migrate(Path.t(), module(), keyword()) :: Enumerable.t()
   def stream_and_migrate(path, migrations, opts \\ []) do
     path
@@ -99,14 +59,7 @@ defmodule Core.Events.Loader do
     end)
   end
 
-  @doc """
-  Counts events in a JSONL file without fully loading them.
-
-  ## Examples
-
-      iex> Core.Events.Loader.count("events.jsonl")
-      {:ok, 1523}
-  """
+  @doc "Counts events in a JSONL file without fully loading them."
   @spec count(Path.t()) :: {:ok, non_neg_integer()} | {:error, term()}
   def count(path) do
     count =
@@ -126,13 +79,6 @@ defmodule Core.Events.Loader do
 
   The filter receives raw decoded JSON (as a map) before struct conversion.
   This is useful for filtering by type without loading all events.
-
-  ## Examples
-
-      # Load only CreditsReserved events
-      {:ok, events} = Core.Events.Loader.load_filtered("events.jsonl", fn data ->
-        data["_type"] == "Credits.Events.CreditsReserved"
-      end)
   """
   @spec load_filtered(Path.t(), (map() -> boolean()), keyword()) ::
           {:ok, [struct()]} | {:error, term()}

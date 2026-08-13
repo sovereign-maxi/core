@@ -1,7 +1,7 @@
 defmodule Core.Events.ReplayerTest do
   use ExUnit.Case, async: true
 
-  alias Core.Events.{Replayer, Serializer}
+  alias Core.Events.{Replayer, SequencedWriter, Serializer}
 
   @moduletag :tmp_dir
 
@@ -189,6 +189,34 @@ defmodule Core.Events.ReplayerTest do
       {:ok, ids} = Replayer.replay_range(events_path, 2, 2, reducer, [])
 
       assert ids == ["2"]
+    end
+  end
+
+  # Regression for sequence-stamped partial replay: PlainEvent has NO
+  # __seq__ struct field, so the sequence only survives decode via the
+  # serializer's metadata preservation.
+  defmodule PlainEvent do
+    defstruct [:id, :value, version: 1]
+  end
+
+  describe "replay_from with SequencedWriter-stamped events" do
+    test "applies only events at or after from_seq", %{tmp_dir: tmp_dir} do
+      events_path = Path.join(tmp_dir, "stamped.jsonl")
+      writer = :"stamped_writer_#{System.unique_integer([:positive])}"
+
+      {:ok, writer_pid} = SequencedWriter.start_link(path: events_path, name: writer)
+
+      {:ok, 1} = SequencedWriter.write(writer, %PlainEvent{id: "1", value: 10})
+      {:ok, 2} = SequencedWriter.write(writer, %PlainEvent{id: "2", value: 20})
+      {:ok, 3} = SequencedWriter.write(writer, %PlainEvent{id: "3", value: 30})
+      GenServer.stop(writer_pid)
+
+      reducer = fn event, acc -> Map.put(acc, event.id, event.value) end
+
+      initial = %{"1" => 10, "2" => 20}
+      {:ok, state} = Replayer.replay_from(events_path, 3, reducer, initial)
+
+      assert state == %{"1" => 10, "2" => 20, "3" => 30}
     end
   end
 end

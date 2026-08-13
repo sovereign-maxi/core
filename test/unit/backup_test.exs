@@ -93,6 +93,20 @@ defmodule Core.BackupTest do
 
       assert {:error, :invalid_gzip} = Backup.restore_events(invalid_backup, restore_path)
     end
+
+    test "restore refuses backups over the size cap", %{backup_dir: backup_dir, tmp_dir: tmp_dir} do
+      big = Path.join(tmp_dir, "big.jsonl.gz")
+
+      # Sparse 101 MB file — over the 100 MB read cap
+      {:ok, fd} = File.open(big, [:write])
+      :ok = :file.pwrite(fd, 101 * 1024 * 1024, "x")
+      File.close(fd)
+
+      restore_path = Path.join(backup_dir, "restored.jsonl")
+
+      assert {:error, {:file_too_large, _size}} = Backup.restore_events(big, restore_path)
+      refute File.exists?(restore_path)
+    end
   end
 
   describe "list_backups/1" do
@@ -127,6 +141,13 @@ defmodule Core.BackupTest do
 
     test "returns empty list for non-existent directory" do
       assert Backup.list_backups("/non/existent/dir") == []
+    end
+
+    test "ignores files without a parseable timestamp", %{backup_dir: backup_dir} do
+      File.mkdir_p!(backup_dir)
+      File.write!(Path.join(backup_dir, "manual-dump.jsonl.gz"), :zlib.gzip("x"))
+
+      assert Backup.list_backups(backup_dir) == []
     end
 
     test "includes metadata for each backup", %{events_path: events_path, backup_dir: backup_dir} do

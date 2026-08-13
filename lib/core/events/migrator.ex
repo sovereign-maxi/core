@@ -9,31 +9,6 @@ defmodule Core.Events.Migrator do
   - **Patch version (implicit):** Add optional fields with defaults - no version bump
   - **Minor version:** Add required fields, change field types - bump version
   - **Major version:** Rename/remove fields, change semantics - new event type
-
-  ## Usage
-
-  Apps define their own migrations by implementing a migration registry:
-
-      defmodule MyApp.Migrations do
-        @behaviour Core.Events.Migrator.Registry
-
-        @impl true
-        def current_version(MyApp.Events.OrderCreated), do: 2
-        def current_version(_), do: 1
-
-        @impl true
-        def migrate(event, from_version, to_version)
-
-        def migrate(%MyApp.Events.OrderCreated{} = e, 1, 2) do
-          %{e | fee: Map.get(e, :fee) || Decimal.new(0)}
-        end
-
-        def migrate(event, _from, _to), do: event
-      end
-
-  Then use with:
-
-      Core.Events.Migrator.migrate(event, MyApp.Migrations)
   """
 
   @doc """
@@ -48,9 +23,7 @@ defmodule Core.Events.Migrator do
               struct()
 
   defmodule Registry do
-    @moduledoc """
-    Behaviour for migration registries.
-    """
+    @moduledoc false
 
     @callback current_version(module()) :: pos_integer()
     @callback migrate(struct(), pos_integer(), pos_integer()) :: struct()
@@ -60,14 +33,6 @@ defmodule Core.Events.Migrator do
   Migrates an event to the latest version using the given registry.
 
   If no registry is provided, returns the event unchanged.
-
-  ## Examples
-
-      iex> Core.Events.Migrator.migrate(event, MyApp.Migrations)
-      %MyApp.Events.OrderCreated{version: 2, ...}
-
-      iex> Core.Events.Migrator.migrate(event)
-      event  # Unchanged, no registry
   """
   @spec migrate(struct(), module() | nil) :: struct()
   def migrate(event, registry \\ nil)
@@ -87,14 +52,7 @@ defmodule Core.Events.Migrator do
 
   def migrate(event, nil), do: event
 
-  @doc """
-  Migrates a list of events.
-
-  ## Examples
-
-      iex> Core.Events.Migrator.migrate_all(events, MyApp.Migrations)
-      [%Event{version: 2}, ...]
-  """
+  @doc "Migrates a list of events."
   @spec migrate_all([struct()], module() | nil) :: [struct()]
   def migrate_all(events, registry \\ nil) do
     Enum.map(events, &migrate(&1, registry))

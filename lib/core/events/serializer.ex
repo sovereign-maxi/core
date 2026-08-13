@@ -32,6 +32,8 @@ defmodule Core.Events.Serializer do
       true
   """
 
+  require Logger
+
   @type_key "_type"
   @version_key "_v"
 
@@ -174,7 +176,10 @@ defmodule Core.Events.Serializer do
   ## Options
 
   - `:registry` - Module for custom type resolution
-  - `:on_error` - `:skip` (default) or `:halt`
+  - `:on_error` - `:skip` (default) or `:halt`. With `:skip`, malformed
+    lines are dropped and a warning is logged with the count (a torn
+    final line after a crash is expected; a corrupt middle is not).
+    With `:halt`, decoding stops and `{:error, reason}` is returned.
 
   ## Examples
 
@@ -187,34 +192,42 @@ defmodule Core.Events.Serializer do
     on_error = Keyword.get(opts, :on_error, :skip)
 
     try do
-      events =
+      results =
         path
         |> File.stream!()
         |> Stream.map(&String.trim/1)
         |> Stream.reject(&(&1 == ""))
         |> Stream.map(&decode(&1, opts))
-        |> handle_decode_results(on_error)
 
-      {:ok, events}
+      case on_error do
+        :skip ->
+          {events, skipped} =
+            Enum.reduce(results, {[], 0}, fn
+              {:ok, event}, {acc, count} -> {[event | acc], count}
+              {:error, _reason}, {acc, count} -> {acc, count + 1}
+            end)
+
+          if skipped > 0 do
+            Logger.warning(
+              "Serializer.decode_file: skipped #{skipped} malformed line(s) in #{path}"
+            )
+          end
+
+          {:ok, Enum.reverse(events)}
+
+        :halt ->
+          results
+          |> Enum.reduce_while({:ok, []}, fn
+            {:ok, event}, {:ok, acc} -> {:cont, {:ok, [event | acc]}}
+            {:error, reason}, _acc -> {:halt, {:error, reason}}
+          end)
+          |> case do
+            {:ok, events} -> {:ok, Enum.reverse(events)}
+            {:error, _reason} = err -> err
+          end
+      end
     rescue
       e in File.Error -> {:error, {:file_error, e.reason}}
-    end
-  end
-
-  defp handle_decode_results(stream, :skip) do
-    stream
-    |> Stream.filter(&match?({:ok, _}, &1))
-    |> Enum.map(fn {:ok, event} -> event end)
-  end
-
-  defp handle_decode_results(stream, :halt) do
-    Enum.reduce_while(stream, [], fn
-      {:ok, event}, acc -> {:cont, [event | acc]}
-      {:error, _} = err, _acc -> {:halt, err}
-    end)
-    |> case do
-      {:error, _} = err -> raise "Decode error: #{inspect(err)}"
-      events -> Enum.reverse(events)
     end
   end
 
@@ -303,7 +316,19 @@ defmodule Core.Events.Serializer do
       end)
       |> Map.put(:version, version)
 
-    {:ok, struct(module, fields)}
+    event = struct(module, fields)
+
+    # Reattach the sequence marker stamped by SequencedWriter. It is not
+    # a struct field, so the key filter above drops it — and without it,
+    # partial replay (Replayer.replay_from/4) silently filters out every
+    # event (the sequence defaults to 0).
+    event =
+      case Map.get(data, "__seq__") do
+        seq when is_integer(seq) -> Map.put(event, :__seq__, seq)
+        _other -> event
+      end
+
+    {:ok, event}
   rescue
     ArgumentError -> {:error, :unknown_field}
   end
@@ -332,6 +357,10 @@ defmodule Core.Events.Serializer do
 
   defp transform_from_json(key, value) when key in @decimal_fields and is_integer(value) do
     Decimal.new(value)
+  end
+
+  defp transform_from_json(key, value) when key in @decimal_fields and is_float(value) do
+    Decimal.from_float(value)
   end
 
   defp transform_from_json(key, value) when key in @atom_fields and is_binary(value) do

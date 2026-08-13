@@ -3,17 +3,9 @@ defmodule Core.Monitor.System do
   Pure functions for BEAM VM system metrics collection.
 
   Wraps Erlang introspection functions to collect runtime metrics.
-  All functions are stateless — `scheduler_utilization/1` is delta-based
-  and requires a previous sample to compute utilization.
-
-  ## Usage
-
-      # Collect all metrics at once
-      metrics = Core.Monitor.System.collect_all()
-
-      # Or collect individual categories
-      mem = Core.Monitor.System.memory()
-      procs = Core.Monitor.System.processes()
+  All functions are stateless, with one exception: `scheduler_utilization/1`
+  enables the `:scheduler_wall_time` flag VM-wide (that is how OTP exposes
+  the counters) and is delta-based, requiring a previous sample.
   """
 
   @doc """
@@ -175,14 +167,29 @@ defmodule Core.Monitor.System do
   end
 
   defp compute_scheduler_utilizations(prev_sample, new_sample) do
-    Enum.zip(prev_sample, new_sample)
-    |> Enum.map(fn {{id, prev_active, prev_total}, {_id, new_active, new_total}} ->
-      delta_active = new_active - prev_active
-      delta_total = new_total - prev_total
-      utilization = if delta_total > 0, do: delta_active / delta_total, else: 0.0
-      {id, Float.round(utilization, 4)}
+    # Pair by scheduler id — positional pairing silently corrupts if the
+    # scheduler count changes between samples. Negative deltas (counter
+    # reset when the wall-time flag was toggled off/on) clamp to zero.
+    prev_by_id = Map.new(prev_sample, fn {id, active, total} -> {id, {active, total}} end)
+
+    Enum.map(new_sample, fn {id, new_active, new_total} ->
+      {id, scheduler_utilization(Map.fetch(prev_by_id, id), new_active, new_total)}
     end)
   end
+
+  defp scheduler_utilization({:ok, {prev_active, prev_total}}, new_active, new_total) do
+    delta_active = max(new_active - prev_active, 0)
+    delta_total = max(new_total - prev_total, 0)
+
+    if delta_total > 0 do
+      Float.round(min(delta_active / delta_total, 1.0), 4)
+    else
+      0.0
+    end
+  end
+
+  # Scheduler came online between samples — no baseline yet
+  defp scheduler_utilization(:error, _new_active, _new_total), do: 0.0
 
   defp compute_weighted([]), do: 0.0
 
